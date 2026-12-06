@@ -1,6 +1,7 @@
 import { NextAuthOptions } from 'next-auth';
 import GoogleProvider from 'next-auth/providers/google';
 import CredentialsProvider from 'next-auth/providers/credentials';
+import type { Adapter } from 'next-auth/adapters';
 import { MongoDBAdapter } from '@next-auth/mongodb-adapter';
 import { MongoClient } from 'mongodb';
 import User from '@/lib/models/User';
@@ -14,11 +15,30 @@ export const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
 ];
 
-const client = new MongoClient(process.env.MONGODB_URI!);
-const clientPromise = client.connect();
+/**
+ * NextAuth MongoDB adapter, created on first use. MongoDBAdapter starts
+ * connecting as soon as it is constructed, so building it lazily keeps imports
+ * of this module side-effect free: `next build` works without MONGODB_URI
+ * (e.g. on Vercel, where it is provided at runtime).
+ */
+let mongoAdapter: Adapter | undefined;
+
+function getMongoAdapter(): Adapter {
+  if (!mongoAdapter) {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) throw new Error('MONGODB_URI environment variable is not set.');
+    mongoAdapter = MongoDBAdapter(new MongoClient(uri).connect());
+  }
+  return mongoAdapter;
+}
+
+const lazyMongoAdapter = new Proxy({} as Adapter, {
+  get: (_target, property) => getMongoAdapter()[property as keyof Adapter],
+  has: (_target, property) => property in getMongoAdapter(),
+});
 
 export const authOptions: NextAuthOptions = {
-  adapter: MongoDBAdapter(clientPromise),
+  adapter: lazyMongoAdapter,
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID!,

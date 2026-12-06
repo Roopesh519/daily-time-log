@@ -23,6 +23,8 @@ export const authOptions: NextAuthOptions = {
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID!,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+      // openid-client's default 3.5 s timeout is too tight on slow networks.
+      httpOptions: { timeout: 10_000 },
       authorization: {
         params: {
           // calendar.readonly: read events, calendar time zone and free/busy.
@@ -123,6 +125,8 @@ export const authOptions: NextAuthOptions = {
   },
   pages: {
     signIn: '/auth/signin',
+    // Show sign-in errors (e.g. Google OAuth failures) on our sign-in page.
+    error: '/auth/signin',
   },
   secret: process.env.NEXTAUTH_SECRET,
 };

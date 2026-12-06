@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { signIn, getSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -17,11 +17,30 @@ const signinSchema = z.object({
 
 type SigninForm = z.infer<typeof signinSchema>;
 
+// Messages for NextAuth errors passed as ?error=... after a failed sign-in.
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  OAuthSignin: 'Could not start Google sign-in because Google could not be reached. Check your connection and try again.',
+  OAuthCallback: 'Google sign-in could not be completed. Please try again.',
+  OAuthCreateAccount: 'Could not create an account from your Google profile. Please try again.',
+  OAuthAccountNotLinked:
+    'This email is already registered with a password. Sign in with your email and password instead.',
+  AccessDenied: 'Access was denied. Please allow the requested permissions to continue.',
+  Callback: 'Sign-in could not be completed. Please try again.',
+  SessionRequired: 'Please sign in to continue.',
+};
+
 export default function SignInPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const router = useRouter();
+
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('error');
+    if (code && code !== 'CredentialsSignin') {
+      setError(AUTH_ERROR_MESSAGES[code] ?? 'Sign-in failed. Please try again.');
+    }
+  }, []);
 
   const {
     register,

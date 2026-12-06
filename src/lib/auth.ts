@@ -1,23 +1,55 @@
 import { NextAuthOptions } from 'next-auth';
 import GoogleProvider from 'next-auth/providers/google';
 import CredentialsProvider from 'next-auth/providers/credentials';
+import type { Adapter } from 'next-auth/adapters';
 import { MongoDBAdapter } from '@next-auth/mongodb-adapter';
 import { MongoClient } from 'mongodb';
 import User from '@/lib/models/User';
 import connectDB from '@/lib/mongodb';
 
-const client = new MongoClient(process.env.MONGODB_URI!);
-const clientPromise = client.connect();
+export const GOOGLE_OAUTH_SCOPES = [
+  'openid',
+  'email',
+  'profile',
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/calendar.events',
+];
+
+/**
+ * NextAuth MongoDB adapter, created on first use. MongoDBAdapter starts
+ * connecting as soon as it is constructed, so building it lazily keeps imports
+ * of this module side-effect free: `next build` works without MONGODB_URI
+ * (e.g. on Vercel, where it is provided at runtime).
+ */
+let mongoAdapter: Adapter | undefined;
+
+function getMongoAdapter(): Adapter {
+  if (!mongoAdapter) {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) throw new Error('MONGODB_URI environment variable is not set.');
+    mongoAdapter = MongoDBAdapter(new MongoClient(uri).connect());
+  }
+  return mongoAdapter;
+}
+
+const lazyMongoAdapter = new Proxy({} as Adapter, {
+  get: (_target, property) => getMongoAdapter()[property as keyof Adapter],
+  has: (_target, property) => property in getMongoAdapter(),
+});
 
 export const authOptions: NextAuthOptions = {
-  adapter: MongoDBAdapter(clientPromise),
+  adapter: lazyMongoAdapter,
   providers: [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID!,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+      // openid-client's default 3.5 s timeout is too tight on slow networks.
+      httpOptions: { timeout: 10_000 },
       authorization: {
         params: {
-          scope: 'openid email profile https://www.googleapis.com/auth/calendar.readonly',
+          // calendar.readonly: read events, calendar time zone and free/busy.
+          // calendar.events: create, update and delete events (AI Timesheet Assistant).
+          scope: GOOGLE_OAUTH_SCOPES.join(' '),
           access_type: 'offline',
           prompt: 'consent',
         },
@@ -70,32 +102,25 @@ export const authOptions: NextAuthOptions = {
         token.id = user.id;
       }
       
-      // Store Google tokens for calendar access
+      // Store Google tokens for calendar access. Tokens live only on the server
+      // (encrypted JWT + database) and are never copied into the client session.
       if (account?.provider === 'google' && account.access_token) {
-        console.log('Google OAuth tokens received:', {
-          accessToken: account.access_token ? 'Present' : 'Missing',
-          refreshToken: account.refresh_token ? 'Present' : 'Missing',
-          expiresAt: account.expires_at,
-          userId: user.id,
-          tokenType: account.token_type,
-          scope: account.scope
-        });
-        
-        token.googleAccessToken = account.access_token;
-        token.googleRefreshToken = account.refresh_token;
-        token.googleExpiryDate = account.expires_at;
-        
-        // Store tokens in User model for calendar sync
+        token.googleConnected = true;
+
         try {
           await connectDB();
-          const updateResult = await User.findByIdAndUpdate(user.id, {
-            googleAuthTokens: {
-              accessToken: account.access_token,
-              refreshToken: account.refresh_token,
-              expiryDate: account.expires_at,
-            },
-          });
-          console.log('Tokens stored in User model:', updateResult ? 'Success' : 'Failed');
+          const update: Record<string, unknown> = {
+            'googleAuthTokens.accessToken': account.access_token,
+            // NextAuth reports expires_at in seconds; store milliseconds.
+            'googleAuthTokens.expiryDate': account.expires_at ? account.expires_at * 1000 : undefined,
+            'googleAuthTokens.scope': account.scope,
+          };
+          // Google only returns a refresh token on consent; never overwrite a
+          // stored refresh token with an empty value.
+          if (account.refresh_token) {
+            update['googleAuthTokens.refreshToken'] = account.refresh_token;
+          }
+          await User.updateOne({ _id: user.id }, { $set: update });
         } catch (error) {
           console.error('Error storing Google tokens:', error);
         }
@@ -106,9 +131,7 @@ export const authOptions: NextAuthOptions = {
     async session({ session, token }) {
       if (token) {
         session.user.id = token.id as string;
-        session.googleAccessToken = token.googleAccessToken as string;
-        session.googleRefreshToken = token.googleRefreshToken as string;
-        session.googleExpiryDate = token.googleExpiryDate as number;
+        session.googleConnected = Boolean(token.googleConnected);
       }
       return session;
     },
@@ -122,6 +145,8 @@ export const authOptions: NextAuthOptions = {
   },
   pages: {
     signIn: '/auth/signin',
+    // Show sign-in errors (e.g. Google OAuth failures) on our sign-in page.
+    error: '/auth/signin',
   },
   secret: process.env.NEXTAUTH_SECRET,
 };
@@ -133,9 +158,8 @@ declare module 'next-auth' {
       name: string;
       email: string;
     };
-    googleAccessToken?: string;
-    googleRefreshToken?: string;
-    googleExpiryDate?: number;
+    /** True when the user signed in with Google in this session. Tokens stay server-side. */
+    googleConnected?: boolean;
   }
 }
 

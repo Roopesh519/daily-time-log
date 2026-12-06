@@ -6,7 +6,8 @@ import { useRouter } from 'next/navigation';
 import { format, subDays, parseISO } from 'date-fns';
 import { Calendar, LogOut, HelpCircle } from 'lucide-react';
 import { ThemeToggleCompact } from '@/components/ThemeToggle';
-import TabNavigation from '@/components/TabNavigation';
+import TabNavigation, { type DashboardTab } from '@/components/TabNavigation';
+import AIAssistant from '@/components/ai/AIAssistant';
 import DashboardStats from '@/components/DashboardStats';
 import TimeLogManager from '@/components/TimeLogManager';
 import NotificationModal, { NotificationType } from '@/components/NotificationModal';
@@ -23,7 +24,9 @@ export default function DashboardPage() {
   const [logs, setLogs] = useState<DayLog[]>([]);
   const [selectedDate, setSelectedDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
   const [isLoading, setIsLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'timelog'>('dashboard');
+  const [activeTab, setActiveTab] = useState<DashboardTab>('dashboard');
+  // The assistant stays mounted after first use so the chat survives tab switches.
+  const [assistantMounted, setAssistantMounted] = useState(false);
   const [notification, setNotification] = useState<{
     isOpen: boolean;
     type: NotificationType;
@@ -57,9 +60,9 @@ export default function DashboardPage() {
   }, [status, router]);
 
 
-  const fetchLogs = useCallback(async () => {
+  const fetchLogs = useCallback(async (options?: { silent?: boolean }) => {
     try {
-      setIsLoading(true);
+      if (!options?.silent) setIsLoading(true);
       const response = await fetch('/api/logs?days=7');
       if (response.ok) {
         const data = await response.json();
@@ -78,6 +81,19 @@ export default function DashboardPage() {
     }
   }, [session, fetchLogs]);
 
+  // Support deep links such as /dashboard?tab=assistant (e.g. after reconnecting Google).
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    if (tab === 'assistant' || tab === 'timelog' || tab === 'dashboard') setActiveTab(tab);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'assistant') setAssistantMounted(true);
+  }, [activeTab]);
+
+  // Refresh logs in the background after the assistant changes Google Calendar.
+  const refreshLogsSilently = useCallback(() => fetchLogs({ silent: true }), [fetchLogs]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -90,6 +106,11 @@ export default function DashboardPage() {
       if ((event.ctrlKey || event.metaKey) && event.key === '2') {
         event.preventDefault();
         setActiveTab('timelog');
+      }
+      // Ctrl/Cmd + 3: Switch to AI Assistant tab
+      if ((event.ctrlKey || event.metaKey) && event.key === '3') {
+        event.preventDefault();
+        setActiveTab('assistant');
       }
       // Escape: Close notification
       if (event.key === 'Escape') {
@@ -172,6 +193,10 @@ export default function DashboardPage() {
                   <kbd className="px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-gray-900 dark:text-gray-100 text-xs font-mono mr-2 sm:mr-3 flex-shrink-0">Ctrl+2</kbd>
                   <span className="text-blue-800 dark:text-blue-200 text-xs sm:text-sm">Switch to Time Log</span>
                 </div>
+                <div className="flex items-center">
+                  <kbd className="px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-gray-900 dark:text-gray-100 text-xs font-mono mr-2 sm:mr-3 flex-shrink-0">Ctrl+3</kbd>
+                  <span className="text-blue-800 dark:text-blue-200 text-xs sm:text-sm">Switch to AI Assistant</span>
+                </div>
               </div>
               <div className="space-y-2">
                 <div className="flex items-center">
@@ -188,9 +213,8 @@ export default function DashboardPage() {
 
         {/* Tab Content */}
         <div className="mt-6 sm:mt-8">
-          {activeTab === 'dashboard' ? (
-            <DashboardStats logs={logs} isLoading={isLoading} />
-          ) : (
+          {activeTab === 'dashboard' && <DashboardStats logs={logs} isLoading={isLoading} />}
+          {activeTab === 'timelog' && (
             <TimeLogManager
               logs={logs}
               selectedDate={selectedDate}
@@ -199,6 +223,11 @@ export default function DashboardPage() {
               onRefresh={fetchLogs}
               onShowNotification={showNotification}
             />
+          )}
+          {assistantMounted && (
+            <div className={activeTab === 'assistant' ? '' : 'hidden'}>
+              <AIAssistant onCalendarChanged={refreshLogsSilently} />
+            </div>
           )}
         </div>
 

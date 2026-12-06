@@ -1,11 +1,13 @@
 'use client';
 
 import React from 'react';
-import { BarChart3, Clock } from 'lucide-react';
+import { BarChart3, Clock, Sparkles } from 'lucide-react';
+
+export type DashboardTab = 'dashboard' | 'timelog' | 'assistant';
 
 interface TabNavigationProps {
-  activeTab: 'dashboard' | 'timelog';
-  onTabChange: (tab: 'dashboard' | 'timelog') => void;
+  activeTab: DashboardTab;
+  onTabChange: (tab: DashboardTab) => void;
 }
 
 export default function TabNavigation({ activeTab, onTabChange }: TabNavigationProps) {
@@ -21,12 +23,18 @@ export default function TabNavigation({ activeTab, onTabChange }: TabNavigationP
       label: 'Time Log',
       icon: Clock,
       description: 'Manage time entries'
+    },
+    {
+      id: 'assistant' as const,
+      label: 'AI Assistant',
+      icon: Sparkles,
+      description: 'AI timesheet & Google Calendar assistant'
     }
   ];
 
   return (
     <div className="border-b border-gray-200 dark:border-gray-700">
-      <nav className="flex space-x-8" aria-label="Tabs">
+      <nav className="flex space-x-6 sm:space-x-8" aria-label="Tabs">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -46,7 +54,7 @@ export default function TabNavigation({ activeTab, onTabChange }: TabNavigationP
             >
               <Icon className="h-4 w-4 mr-2" />
               <span className="hidden sm:inline">{tab.label}</span>
-              <span className="sm:hidden">{tab.label.split(' ')[0]}</span>
+              <span className="sm:hidden">{tab.id === 'assistant' ? 'AI' : tab.label.split(' ')[0]}</span>
             </button>
           );
         })}

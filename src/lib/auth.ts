@@ -6,6 +6,14 @@ import { MongoClient } from 'mongodb';
 import User from '@/lib/models/User';
 import connectDB from '@/lib/mongodb';
 
+export const GOOGLE_OAUTH_SCOPES = [
+  'openid',
+  'email',
+  'profile',
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/calendar.events',
+];
+
 const client = new MongoClient(process.env.MONGODB_URI!);
 const clientPromise = client.connect();
 
@@ -17,7 +25,9 @@ export const authOptions: NextAuthOptions = {
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
       authorization: {
         params: {
-          scope: 'openid email profile https://www.googleapis.com/auth/calendar.readonly',
+          // calendar.readonly: read events, calendar time zone and free/busy.
+          // calendar.events: create, update and delete events (AI Timesheet Assistant).
+          scope: GOOGLE_OAUTH_SCOPES.join(' '),
           access_type: 'offline',
           prompt: 'consent',
         },
@@ -70,32 +80,25 @@ export const authOptions: NextAuthOptions = {
         token.id = user.id;
       }
       
-      // Store Google tokens for calendar access
+      // Store Google tokens for calendar access. Tokens live only on the server
+      // (encrypted JWT + database) and are never copied into the client session.
       if (account?.provider === 'google' && account.access_token) {
-        console.log('Google OAuth tokens received:', {
-          accessToken: account.access_token ? 'Present' : 'Missing',
-          refreshToken: account.refresh_token ? 'Present' : 'Missing',
-          expiresAt: account.expires_at,
-          userId: user.id,
-          tokenType: account.token_type,
-          scope: account.scope
-        });
-        
-        token.googleAccessToken = account.access_token;
-        token.googleRefreshToken = account.refresh_token;
-        token.googleExpiryDate = account.expires_at;
-        
-        // Store tokens in User model for calendar sync
+        token.googleConnected = true;
+
         try {
           await connectDB();
-          const updateResult = await User.findByIdAndUpdate(user.id, {
-            googleAuthTokens: {
-              accessToken: account.access_token,
-              refreshToken: account.refresh_token,
-              expiryDate: account.expires_at,
-            },
-          });
-          console.log('Tokens stored in User model:', updateResult ? 'Success' : 'Failed');
+          const update: Record<string, unknown> = {
+            'googleAuthTokens.accessToken': account.access_token,
+            // NextAuth reports expires_at in seconds; store milliseconds.
+            'googleAuthTokens.expiryDate': account.expires_at ? account.expires_at * 1000 : undefined,
+            'googleAuthTokens.scope': account.scope,
+          };
+          // Google only returns a refresh token on consent; never overwrite a
+          // stored refresh token with an empty value.
+          if (account.refresh_token) {
+            update['googleAuthTokens.refreshToken'] = account.refresh_token;
+          }
+          await User.updateOne({ _id: user.id }, { $set: update });
         } catch (error) {
           console.error('Error storing Google tokens:', error);
         }
@@ -106,9 +109,7 @@ export const authOptions: NextAuthOptions = {
     async session({ session, token }) {
       if (token) {
         session.user.id = token.id as string;
-        session.googleAccessToken = token.googleAccessToken as string;
-        session.googleRefreshToken = token.googleRefreshToken as string;
-        session.googleExpiryDate = token.googleExpiryDate as number;
+        session.googleConnected = Boolean(token.googleConnected);
       }
       return session;
     },
@@ -133,9 +134,8 @@ declare module 'next-auth' {
       name: string;
       email: string;
     };
-    googleAccessToken?: string;
-    googleRefreshToken?: string;
-    googleExpiryDate?: number;
+    /** True when the user signed in with Google in this session. Tokens stay server-side. */
+    googleConnected?: boolean;
   }
 }
 

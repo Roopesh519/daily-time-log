@@ -240,14 +240,22 @@ export default function TimeLogManager({
       const response = await fetch('/api/calendar/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: selectedDate }),
+        body: JSON.stringify({
+          date: selectedDate,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        }),
       });
 
       if (response.ok) {
         onRefresh();
         showNotification('success', 'Calendar Synced', 'Your calendar has been synced successfully!');
       } else {
-        showNotification('error', 'Sync Failed', 'Failed to sync calendar. Make sure you\'re connected to Google.');
+        const data = await response.json().catch(() => ({}));
+        showNotification(
+          'error',
+          'Sync Failed',
+          data?.error || 'Failed to sync calendar. Make sure you\'re connected to Google.'
+        );
       }
     } catch (error) {
       console.error('Error syncing calendar:', error);

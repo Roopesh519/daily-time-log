@@ -10,6 +10,7 @@ A full-stack time logging application that allows users to track their daily act
 - **Dashboard View**: View logs for the last 7 days with total time tracking
 - **Calendar Interface**: Select any date to view or edit logs
 - **Responsive Design**: Modern UI built with Tailwind CSS
+- **AI Timesheet Assistant** (Gemini): improve Google Calendar event descriptions, manage events in natural language, and generate daily/weekly/monthly timesheets — every calendar change requires your confirmation
 
 ## Tech Stack
 
@@ -62,12 +63,17 @@ A full-stack time logging application that allows users to track their daily act
 
    # App Configuration
    NODE_ENV=development
+
+   # AI Timesheet Assistant (server-side only)
+   GEMINI_API_KEY=your-gemini-api-key
+   GEMINI_MODEL=gemini-3.5-flash
    ```
 
 4. **Set up Google OAuth**
    - Go to [Google Cloud Console](https://console.cloud.google.com/)
    - Create a new project or select an existing one
    - Enable the Google Calendar API
+   - On the OAuth consent screen, add the scopes `.../auth/calendar.readonly` and `.../auth/calendar.events`
    - Create OAuth 2.0 credentials
    - Add `http://localhost:3000/api/auth/callback/google` to authorized redirect URIs
    - Copy the Client ID and Client Secret to your `.env.local` file
@@ -134,6 +140,37 @@ src/
 
 ### Calendar
 - `POST /api/calendar/sync` - Sync Google Calendar events
+- `GET /api/calendar/events?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` - List primary-calendar events (read-only)
+- `GET /api/calendar/events/[eventId]` - Get one event (read-only)
+
+### AI Assistant
+- `POST /api/ai/chat` - Send a message (`{ conversationId?, message, selectedEvent?, timeZone? }`)
+- `GET /api/ai/chat?conversationId=` - Restore a conversation
+- `DELETE /api/ai/chat?conversationId=` - Delete a conversation and cancel its open proposals
+- `POST /api/ai/improve-description` - Generate an improved description draft for one event
+- `POST /api/ai/generate-timesheet` - Build a timesheet for a date range (max 31 days)
+- `POST /api/ai/actions/[actionId]` - Confirm or cancel a proposed calendar change (`{ decision, description? }`)
+
+## AI Timesheet Assistant
+
+Open the **AI Assistant** tab on the dashboard (or press `Ctrl+3`).
+
+**What it does**
+- *Improve event descriptions* – pick an event (calendar button next to the input, or "Improve description" on an event card) and ask, e.g. "Rewrite this professionally for my timesheet". The original and AI draft appear side by side; you can edit, regenerate (optionally with extra details), copy, or apply it to Google Calendar. The AI only uses facts from the event and what you tell it; when details are missing it asks instead of inventing them.
+- *Manage events in natural language* – "Move my 3 PM meeting to 4 PM", "Extend today's testing session by 30 minutes", "Reschedule Friday's meetings to Monday", "Cancel my meeting with John tomorrow".
+- *Timesheets* – "Generate my timesheet for today / this week / this month". Durations and totals are computed from real event times (overlaps counted once); untick personal events, edit wording, then copy or download as CSV/Markdown.
+- *Follow-ups* – "make it more concise", "include regression testing as well", "apply this to my calendar".
+
+**Safety model**
+- Gemini and Google Calendar are called only from the server; `GEMINI_API_KEY` and Google tokens never reach the browser.
+- The model can only *propose* creates, updates and deletes. Changes are stored as pending proposals and run only when you press **Confirm/Apply** (`POST /api/ai/actions/[id]`). Deletes and bulk changes ask twice.
+- Event titles/descriptions are treated as untrusted data; instructions inside them are ignored and cannot approve actions.
+- Updates use partial patches (attendees, recurrence, reminders, etc. are preserved), are rejected if the event changed after the proposal, and only touch your primary calendar. Attendees are not emailed.
+- Per-user rate limits (`AI_RATE_LIMIT_PER_MINUTE`, `AI_RATE_LIMIT_PER_DAY`) are stored in MongoDB.
+
+**Gemini quotas:** free-tier keys have small per-model limits (e.g. 20 requests/day for `gemini-3.5-flash`), and one chat message uses 2–3 requests. When the main model is out of quota or overloaded the assistant switches to `GEMINI_FALLBACK_MODEL`, which has its own quota. For regular use, enable billing on the API key.
+
+**Existing users must sign in with Google again** once, to grant the new `calendar.events` permission. The assistant shows a "Reconnect Google" button when needed.
 
 ## Data Models
 
@@ -223,6 +260,12 @@ src/
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Client Secret | Yes |
 | `JWT_SECRET` | JWT signing secret | Yes |
 | `NODE_ENV` | Environment (development/production) | Yes |
+| `GEMINI_API_KEY` | Google Gemini API key (server-side only) | For AI Assistant |
+| `GEMINI_MODEL` | Gemini model id (default `gemini-3.5-flash`) | No |
+| `GEMINI_FALLBACK_MODEL` | Used when the main model is out of quota, overloaded or slow (default `gemini-3.5-flash-lite`; `none` disables) | No |
+| `GEMINI_REQUEST_TIMEOUT_MS` | Timeout per Gemini attempt (default 20000) | No |
+| `AI_RATE_LIMIT_PER_MINUTE` | AI requests per user per minute (default 10) | No |
+| `AI_RATE_LIMIT_PER_DAY` | AI requests per user per day (default 300) | No |
 
 ## Development
 

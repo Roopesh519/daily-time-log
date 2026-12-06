@@ -8,7 +8,8 @@ export interface IUser extends Document {
   googleAuthTokens?: {
     accessToken: string;
     refreshToken: string;
-    expiryDate: number;
+    expiryDate: number; // milliseconds since epoch
+    scope?: string;
   };
   createdAt: Date;
   updatedAt: Date;
@@ -36,6 +37,7 @@ const UserSchema = new Schema<IUser>({
     accessToken: String,
     refreshToken: String,
     expiryDate: Number,
+    scope: String,
   },
 }, {
   timestamps: true,

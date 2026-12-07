@@ -32,10 +32,37 @@ function getMongoAdapter(): Adapter {
   return mongoAdapter;
 }
 
-const lazyMongoAdapter = new Proxy({} as Adapter, {
-  get: (_target, property) => getMongoAdapter()[property as keyof Adapter],
-  has: (_target, property) => property in getMongoAdapter(),
-});
+/**
+ * Every method MongoDBAdapter implements. NextAuth wraps the adapter by
+ * enumerating its own keys (`Object.keys(adapter)`), so the lazy stand-in must
+ * be a plain object with one real key per method — a Proxy exposes none and
+ * breaks sign-in with "getUserByAccount is not a function".
+ */
+const ADAPTER_METHODS = [
+  'createUser',
+  'getUser',
+  'getUserByEmail',
+  'getUserByAccount',
+  'updateUser',
+  'deleteUser',
+  'linkAccount',
+  'unlinkAccount',
+  'getSessionAndUser',
+  'createSession',
+  'updateSession',
+  'deleteSession',
+  'createVerificationToken',
+  'useVerificationToken',
+] as const;
+
+type AnyAdapterMethod = (...args: unknown[]) => unknown;
+
+const lazyMongoAdapter = Object.fromEntries(
+  ADAPTER_METHODS.map((name) => [
+    name,
+    (...args: unknown[]) => (getMongoAdapter()[name] as AnyAdapterMethod)(...args),
+  ])
+) as unknown as Adapter;
 
 export const authOptions: NextAuthOptions = {
   adapter: lazyMongoAdapter,
